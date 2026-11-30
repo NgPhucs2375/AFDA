@@ -1,0 +1,79 @@
+name: plantdelay-hdfs
+
+# Cụm HDFS tối giản cho đồ án: 1 NameNode + 2 DataNode, replication = 2.
+# Dữ liệu HDFS nằm trong named volume nên `docker compose down` không mất dữ liệu.
+
+x-hadoop-env: &hadoop-env
+  CLUSTER_NAME: plantdelay
+  CORE_CONF_fs_defaultFS: hdfs://namenode:9000
+  HDFS_CONF_dfs_replication: "2"
+  HDFS_CONF_dfs_permissions_enabled: "false"
+
+x-hadoop-common: &hadoop-common
+  restart: unless-stopped
+  networks:
+    - hdfs-net
+
+services:
+  namenode:
+    <<: *hadoop-common
+    image: bde2020/hadoop-namenode:2.0.0-hadoop3.2.1-java8
+    container_name: pd-namenode
+    hostname: namenode
+    ports:
+      - "9870:9870"   # Web UI
+      - "8020:9000"   # RPC ra host (host đã bận 9000 vì MinIO dự án khác)
+    environment:
+      <<: *hadoop-env
+      HDFS_CONF_dfs_namenode_name_dir: file:///hadoop/dfs/name
+      # Cho phép DataNode đăng ký bằng hostname trong mạng Docker
+      HDFS_CONF_dfs_namenode_datanode_registration_ip___hostname___check: "false"
+    volumes:
+      - namenode-data:/hadoop/dfs/name
+      - ./data:/data/host:ro   # thư mục dataset trên máy thật, dùng cho `hdfs dfs -put`
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:9870/ >/dev/null || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+  datanode1:
+    <<: *hadoop-common
+    image: bde2020/hadoop-datanode:2.0.0-hadoop3.2.1-java8
+    container_name: pd-datanode1
+    hostname: datanode1
+    depends_on:
+      - namenode
+    ports:
+      - "9864:9864"   # DataNode Web UI
+    environment:
+      <<: *hadoop-env
+      SERVICE_PRECONDITION: "namenode:9870"
+      HDFS_CONF_dfs_datanode_data_dir: file:///hadoop/dfs/data
+    volumes:
+      - datanode1-data:/hadoop/dfs/data
+
+  datanode2:
+    <<: *hadoop-common
+    image: bde2020/hadoop-datanode:2.0.0-hadoop3.2.1-java8
+    container_name: pd-datanode2
+    hostname: datanode2
+    depends_on:
+      - namenode
+    ports:
+      - "9865:9864"   # DataNode Web UI (cổng host khác để không trùng)
+    environment:
+      <<: *hadoop-env
+      SERVICE_PRECONDITION: "namenode:9870"
+      HDFS_CONF_dfs_datanode_data_dir: file:///hadoop/dfs/data
+    volumes:
+      - datanode2-data:/hadoop/dfs/data
+
+volumes:
+  namenode-data:
+  datanode1-data:
+  datanode2-data:
+
+networks:
+  hdfs-net:
+    driver: bridge
